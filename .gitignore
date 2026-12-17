@@ -36,3 +36,9 @@ env/
 data/raw/
 data/processed/
 data/processed_expanded/
+
+# Large generated score matrices (regenerate with the scoring scripts)
+results/scores/
+
+# Scratch
+tmp/

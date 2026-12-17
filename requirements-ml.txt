@@ -1,0 +1,6 @@
+# Install the project dependencies and PyTorch for learned-embedding experiments.
+# Choose the PyTorch build appropriate for your operating system and accelerator:
+# https://pytorch.org/get-started/locally/
+-r requirements.txt
+torch>=2.1
+python-docx>=1.1.0

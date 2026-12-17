@@ -401,3 +401,117 @@ gait-auth/
 2. **Dataset Scale & Placement Diversity:** The expansion to 92 participants establishes large cross-session cohorts for both Right Pocket (55 participants) and Left Wrist (42 participants), as well as a 31-participant multi-modal cohort.
 3. **Multi-Modal Sensing & Wearable Fusion:** Combining pocket and wrist accelerometer streams with score-level fusion enables resilient continuous verification across varying posture states.
 
+# Learned gait embedding experiment
+
+`train_embedding.py` adds a 1D CNN gait embedding alongside the existing DTW
+baseline. The network is trained as an identity classifier with a cosine margin;
+verification then uses cosine distance to Session-1 gallery prototypes or to the
+closest of the eight templates.
+
+The cross-session evaluation participants are excluded from model fitting and
+development-set model selection. The script trains and selects its checkpoint
+using an identity-disjoint split of the other Right Pocket participants, then
+rebuilds the existing 55-person enrolment, chronological validation, and held-out
+test protocol. The saved `results/scores/scores_cnn.npz` contains validation/test distance
+matrices compatible with the score-fusion scripts. Session-2 data is used only
+for the cohort evaluation, not CNN training.
+
+Install the project dependencies and an appropriate PyTorch build, then run from
+the repository root:
+
+```powershell
+python -m pip install -r requirements-ml.txt
+python train_embedding.py --demo
+python train_embedding.py
+python train_embedding.py --no-aug
+```
+
+The demo uses synthetic data. The real run requires `data/processed_expanded/`.
+The default outputs are `results/scores/scores_cnn.npz` and
+`results/embedding_cv/cnn_results.csv`; use `--epochs`,
+`--emb`, `--width`, `--cpu`, `--out`, or `--results` to change the run. Compare
+the printed results with the same `k` values in
+`results/score_analysis/multi_window_fusion_results.csv`.
+The Session-2 test set is held out for reporting and must not be used to select
+the checkpoint or tune settings.
+
+## Cross-session CNN evaluation
+
+Use `train_embedding.py --feature-mode znorm_xyz` to test the same external-ID
+training protocol with all three standardized accelerometer axes. The default
+`znorm_magnitude` remains available for an apples-to-apples input ablation.
+
+For the more targeted experiment, `cross_session_embedding_cv.py` runs identity-
+disjoint folds over the 55 participants who have both sessions. In each outer
+fold, model training uses both sessions only for the training identities; a
+separate development group selects the epoch using Session-1 enrollment and
+Session-2 validation; held-out identities are evaluated with Session-1 gallery,
+Session-2 threshold calibration, and later Session-2 test windows. This allows
+the encoder to learn session variation from other people without training on
+the evaluated identities.
+
+```powershell
+# Short pilot; 5-fold CPU runs are substantially slower than the single run.
+python cross_session_embedding_cv.py --folds 5 --epochs 10 --feature-mode znorm_xyz --baseline-scores results/scores/scores.npz
+
+# Full run after confirming the pipeline and runtime are acceptable.
+python cross_session_embedding_cv.py --folds 5 --epochs 30 --feature-mode znorm_xyz --baseline-scores results/scores/scores.npz
+```
+
+The script writes fold-level results, participant-level results, pooled score
+matrices, and participant-bootstrap 95% intervals. `--baseline-scores` adds a
+DTW comparison on the same held-out identities and windows (the DTW baseline
+uses the established magnitude representation). Results are summarized as
+participant-macro balanced accuracy so long recordings do not dominate the
+headline metric, and paired participant bootstrap intervals report the CNN-minus-
+DTW difference. The intervals reflect participant variation conditional on
+the generated folds and one training run; they do not include variability from
+retraining with different fold assignments or random seeds.
+
+### Synthetic session augmentation
+
+`cross_session_embedding_cv.py --synthetic-sessions N` can create `N` virtual
+training variants for each real training session. Each variant applies a shared
+cadence, gain, sensor-bias, and (for XYZ inputs) small phone-rotation change,
+plus local timing jitter and sensor noise. These variants are generated in
+memory from training identities only. Development, validation, and test windows
+remain real and unchanged, and the generated windows are not added to the raw
+or processed dataset folders or counted as new recordings/participants.
+
+Start with one virtual session per real training session and compare it with the
+existing seed-42 magnitude CV run:
+
+```powershell
+python cross_session_embedding_cv.py --folds 5 --epochs 10 --feature-mode znorm_magnitude --baseline-scores results/scores/scores.npz --seed 42 --synthetic-sessions 1 --results results/embedding_cv/cross_session_cv_magnitude_synth1_results.csv --participant-results results/embedding_cv/cross_session_cv_magnitude_synth1_participants.csv --fold-results results/embedding_cv/cross_session_cv_magnitude_synth1_folds.csv --comparison-results results/embedding_cv/cross_session_cv_magnitude_synth1_comparisons.csv --scores-out results/scores/cross_session_cv_magnitude_synth1_scores.npz
+```
+
+This is an augmentation experiment, not a replacement for collecting real
+sessions. Keep synthetic variants out of final evaluation and label their use
+when reporting the model.
+
+### Cross-session supervised contrastive model
+
+The same CV script also supports `--objective cross_session_supcon`. It builds
+balanced training batches with windows from both real sessions for each sampled
+identity, then directly minimizes embedding distance for same-person cross-
+session pairs while separating different identities. Development checkpoint
+selection and held-out scoring keep the same identity-disjoint protocol.
+
+Run this as the next model comparison without synthetic-session augmentation:
+
+```powershell
+python cross_session_embedding_cv.py --folds 5 --epochs 10 --feature-mode znorm_magnitude --objective cross_session_supcon --baseline-scores results/scores/scores.npz --seed 42 --results results/embedding_cv/cross_session_cv_supcon_seed42_results.csv --participant-results results/embedding_cv/cross_session_cv_supcon_seed42_participants.csv --fold-results results/embedding_cv/cross_session_cv_supcon_seed42_folds.csv --comparison-results results/embedding_cv/cross_session_cv_supcon_seed42_comparisons.csv --scores-out results/scores/cross_session_cv_supcon_seed42_scores.npz
+```
+
+## Research summary and artifact layout
+
+The longer cross-project research summary is available at
+[`docs/Gait_Authentication_Project_Summary.md`](docs/Gait_Authentication_Project_Summary.md).
+The formatted Word version is
+[`docs/Gait_Authentication_Project_Summary.docx`](docs/Gait_Authentication_Project_Summary.docx);
+run `python build_gait_summary_doc.py` to regenerate it (included in
+`requirements-ml.txt`).
+New generated artifacts are organized under `results/scores/`,
+`results/embedding_cv/`, and `results/score_analysis/`. Experiment scripts
+remain at the repository root so existing `python <script>.py` commands and
+their imports continue to work.
